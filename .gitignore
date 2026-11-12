@@ -1,0 +1,19 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.suo
+*.user
+
+# Logs
+*.log
+
+# Node (por si acaso)
+node_modules/
+
+# Build output (si añades un build step en el futuro)
+dist/
+
