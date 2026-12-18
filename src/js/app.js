@@ -17,7 +17,7 @@ let allNonFollowers = [];
 let mode = 'zip';
 let followingContent = null, followersContent = null;
 let followingValid   = false, followersValid   = false;
-let zipFollowing     = null,  zipFollowers     = null, zipValid = false;
+let zipFollowing     = null,  zipFollowers     = [],    zipValid = false;
 
 // ── THEME & STORAGE ────────────────────────────────────────
 (function initApp() {
@@ -77,10 +77,10 @@ fileZip.addEventListener('change', () => { if (fileZip.files[0]) handleZip(fileZ
 });
 
 async function handleZip(file) {
-  zipValid = false; zipFollowing = null; zipFollowers = null;
+  zipValid = false; zipFollowing = null; zipFollowers = [];
   setZipState('loading');
   try {
-    if (!file.name.endsWith('.zip')) throw new Error('El archivo debe ser un .zip exportado de Instagram.');
+    if (!file.name.toLowerCase().endsWith('.zip')) throw new Error('El archivo debe ser un .zip exportado de Instagram.');
     const zip = await JSZip.loadAsync(file);
 
     const findFile = name => {
@@ -91,15 +91,21 @@ async function handleZip(file) {
     };
 
     const fwEntry = findFile('following.html');
-    const frEntry = findFile('followers_1.html');
+    const followerEntries = Object.values(zip.files)
+      .filter(entry => !entry.dir && /(?:^|\/)followers_\d+\.html$/i.test(entry.name))
+      .sort((a, b) => {
+        const indexA = Number(a.name.match(/followers_(\d+)\.html$/i)[1]);
+        const indexB = Number(b.name.match(/followers_(\d+)\.html$/i)[1]);
+        return indexA - indexB;
+      });
 
     if (!fwEntry) throw new Error('No se encontró "following.html" dentro del ZIP.');
-    if (!frEntry) throw new Error('No se encontró "followers_1.html" dentro del ZIP.');
+    if (followerEntries.length === 0) throw new Error('No se encontraron archivos "followers_N.html" dentro del ZIP.');
 
     zipFollowing = await fwEntry.async('text');
-    zipFollowers = await frEntry.async('text');
+    zipFollowers = await Promise.all(followerEntries.map(entry => entry.async('text')));
     zipValid = true;
-    setZipState('ok', `✓ ${file.name} — archivos encontrados correctamente`);
+    setZipState('ok', `✓ ${file.name} — ${followerEntries.length} archivo(s) de seguidores encontrado(s)`);
   } catch (err) {
     setZipState('err', `✕ ${err.message}`);
   }
@@ -183,13 +189,16 @@ function extractUsers(html) {
 function processData() {
   hideError();
   const fw = mode === 'zip' ? zipFollowing : followingContent;
-  const fr = mode === 'zip' ? zipFollowers : followersContent;
+  const followerPages = mode === 'zip' ? zipFollowers : [followersContent];
 
   const following = extractUsers(fw);
-  const followers = extractUsers(fr);
+  const followers = new Set();
+  for (const page of followerPages) {
+    for (const user of extractUsers(page)) followers.add(user);
+  }
 
   if (following.size === 0) { showError('No se encontraron usuarios en el archivo following.html.'); return; }
-  if (followers.size === 0) { showError('No se encontraron usuarios en el archivo followers_1.html.'); return; }
+  if (followers.size === 0) { showError('No se encontraron usuarios en los archivos followers_N.html.'); return; }
 
   allNonFollowers = [...following].filter(u => !followers.has(u)).sort();
 
@@ -226,7 +235,7 @@ function goBack() {
   localStorage.removeItem('ig_data');
   followingContent = null; followersContent = null;
   followingValid = false;  followersValid = false;
-  zipFollowing = null;     zipFollowers = null; zipValid = false;
+  zipFollowing = null;     zipFollowers = []; zipValid = false;
   allNonFollowers = [];
 
   // Reset upload UI

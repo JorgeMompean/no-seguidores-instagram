@@ -58,7 +58,7 @@ Tienes dos opciones en la pantalla de inicio:
 
 | Opción | Cuándo usarla |
 |--------|---------------|
-| **Archivo `.zip`** | Sube directamente el ZIP descargado de Instagram. La herramienta extrae `following.html` y `followers_1.html` automáticamente. |
+| **Archivo `.zip`** | Sube directamente el ZIP descargado de Instagram. La herramienta extrae `following.html` y todos los archivos `followers_N.html` automáticamente, sumando sus seguidores sin duplicados. |
 | **Archivos HTML** | Si ya descomprimiste el ZIP, ve a `connections/followers_and_following/` y sube los dos archivos por separado. |
 
 ### 3. Gestiona los resultados
