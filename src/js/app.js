@@ -49,11 +49,36 @@ function toggleTheme() {
 // ── MODE SWITCH ────────────────────────────────────────────
 function setMode(m) {
   mode = m;
+  // Precargar JSZip en segundo plano al elegir el modo ZIP, para que
+  // ya esté listo cuando el usuario suelte el archivo.
+  if (m === 'zip') loadJSZip().catch(() => {});
   document.getElementById('modeZipBtn').classList.toggle('active',   m === 'zip');
   document.getElementById('modeFilesBtn').classList.toggle('active', m === 'files');
   document.getElementById('zipPanel').style.display   = m === 'zip'   ? '' : 'none';
   document.getElementById('filesPanel').style.display = m === 'files' ? '' : 'none';
   checkReady();
+}
+
+// ── JSZIP BAJO DEMANDA ─────────────────────────────────────
+// JSZip (~100 KB) solo hace falta si se importa un .zip; cargarlo
+// siempre bloqueaba el primer pintado también en modo HTML.
+let jsZipPromise = null;
+function loadJSZip() {
+  if (window.JSZip) return Promise.resolve(window.JSZip);
+  if (!jsZipPromise) {
+    jsZipPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+      script.onload = () => resolve(window.JSZip);
+      script.onerror = () => {
+        jsZipPromise = null; // permitir reintentar en la siguiente subida
+        script.remove();
+        reject(new Error('No se pudo cargar el lector de ZIP. Comprueba tu conexión e inténtalo de nuevo.'));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return jsZipPromise;
 }
 
 // ── ZIP DROP ZONE ──────────────────────────────────────────
@@ -81,6 +106,7 @@ async function handleZip(file) {
   setZipState('loading');
   try {
     if (!file.name.toLowerCase().endsWith('.zip')) throw new Error('El archivo debe ser un .zip exportado de Instagram.');
+    const JSZip = await loadJSZip();
     const zip = await JSZip.loadAsync(file);
 
     const findFile = name => {
@@ -258,20 +284,21 @@ function goBack() {
 
 // ── BUILD USER ROW ─────────────────────────────────────────
 function makeRow(user, isFav, isDone, forFavList) {
-  const url = `https://www.instagram.com/${user}/`;
+  const url = `https://www.instagram.com/${encodeURIComponent(user)}/`;
   const initial = user[0]?.toUpperCase() ?? '?';
+  const favLabel = isFav ? 'Quitar de favoritos' : 'Marcar como favorito';
   const row = document.createElement('div');
   row.className = 'user-row' + (isDone ? ' done' : '') + (isFav ? ' is-fav' : '');
   row.dataset.user = user;
 
   row.innerHTML = `
-    <div class="avatar">${initial}</div>
+    <div class="avatar" aria-hidden="true">${escHtml(initial)}</div>
     <span class="username">${escHtml(user)}</span>
-    <button class="row-btn fav-btn" title="${isFav ? 'Quitar de favoritos' : 'Marcar como favorito'}" onclick="toggleFav(this)">
+    <button class="row-btn fav-btn" title="${favLabel}" aria-label="${favLabel}: ${escHtml(user)}" onclick="toggleFav(this)">
       ${isFav ? SVG.favOn : SVG.favOff}
     </button>
-    ${!forFavList ? `<button class="row-btn undo-btn" title="Deshacer visita" onclick="undoDone(this)">${SVG.undo}</button>` : ''}
-    <a href="${url}" target="_blank" rel="noopener noreferrer" class="open-btn"
+    ${!forFavList ? `<button class="row-btn undo-btn" title="Deshacer visita" aria-label="Deshacer visita: ${escHtml(user)}" onclick="undoDone(this)">${SVG.undo}</button>` : ''}
+    <a href="${url}" target="_blank" rel="noopener noreferrer" class="open-btn" aria-label="Abrir perfil de ${escHtml(user)} en Instagram"
        ${!forFavList ? 'onclick="markDone(this)"' : ''}>
       ${isDone ? SVG.check : SVG.ext}
       <span class="open-label">${isDone ? 'Hecho' : 'Perfil'}</span>
@@ -284,15 +311,20 @@ function makeRow(user, isFav, isDone, forFavList) {
 function buildUnfList() {
   const list    = document.getElementById('listUnf');
   list.innerHTML = '';
-  const favs    = getLS('ig_favs');
-  const visited = getLS('ig_visited');
+  // Set: comprobaciones O(1) en vez de includes() sobre arrays,
+  // que con miles de cuentas volvía el filtrado cuadrático.
+  const favs    = new Set(getLS('ig_favs'));
+  const visited = new Set(getLS('ig_visited'));
 
-  const pending = allNonFollowers.filter(u => !visited.includes(u) && !favs.includes(u));
-  const done    = allNonFollowers.filter(u =>  visited.includes(u) && !favs.includes(u));
+  const pending = allNonFollowers.filter(u => !visited.has(u) && !favs.has(u));
+  const done    = allNonFollowers.filter(u =>  visited.has(u) && !favs.has(u));
 
+  // DocumentFragment: una sola inserción en el DOM en vez de una por fila.
+  const fragment = document.createDocumentFragment();
   [...pending, ...done].forEach(user => {
-    list.appendChild(makeRow(user, false, visited.includes(user), false));
+    fragment.appendChild(makeRow(user, false, visited.has(user), false));
   });
+  list.appendChild(fragment);
 
   rebuildFavList();
   updateCounts();
@@ -306,7 +338,9 @@ function rebuildFavList() {
 
   if (favs.length === 0) { empty.style.display = ''; return; }
   empty.style.display = 'none';
-  favs.forEach(user => list.appendChild(makeRow(user, true, false, true)));
+  const fragment = document.createDocumentFragment();
+  favs.forEach(user => fragment.appendChild(makeRow(user, true, false, true)));
+  list.appendChild(fragment);
 }
 
 // ── TOGGLE FAV ────────────────────────────────────────────
@@ -378,10 +412,10 @@ function switchTab(tab) {
 // ── SEARCH ────────────────────────────────────────────────
 function filterUnf() {
   const q    = document.getElementById('searchUnf').value.toLowerCase();
-  const favs = getLS('ig_favs');
+  const favs = new Set(getLS('ig_favs'));
   let visible = 0;
   document.querySelectorAll('#listUnf .user-row').forEach(r => {
-    if (favs.includes(r.dataset.user)) { r.style.display = 'none'; return; }
+    if (favs.has(r.dataset.user)) { r.style.display = 'none'; return; }
     const show = r.dataset.user.includes(q);
     r.style.display = show ? '' : 'none';
     if (show) visible++;
@@ -399,7 +433,8 @@ function filterFav() {
 // ── COUNTS ────────────────────────────────────────────────
 function updateCounts() {
   const favs    = getLS('ig_favs');
-  const allRows = [...document.querySelectorAll('#listUnf .user-row')].filter(r => !favs.includes(r.dataset.user));
+  const favSet  = new Set(favs);
+  const allRows = [...document.querySelectorAll('#listUnf .user-row')].filter(r => !favSet.has(r.dataset.user));
   const done    = allRows.filter(r => r.classList.contains('done'));
 
   document.getElementById('visitedCount').textContent  = done.length;
@@ -472,7 +507,9 @@ function showToast(msg, type = '') {
 
 // ── HELPERS ───────────────────────────────────────────────
 function escHtml(s) {
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  // También comillas: el resultado se interpola en atributos (aria-label).
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 function getLS(key) {
   try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; }
